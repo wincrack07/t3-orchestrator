@@ -8,22 +8,18 @@ They live outside the repository so git stays clean:
 
 - **Provider ledger, shared by every run on this machine** (quota belongs to the account, not the project): `~/.local/state/t3-orchestrator/providers.json`
 
-  ```json
-  {
-    "updatedAt": "2026-11-05T15:04:00-05:00",
-    "instances": {
-      "<providerInstanceId>": {
-        "status": "available | limited | probing | broken",
-        "window": "5h | weekly | daily | unknown",
-        "limitedAt": "ISO-8601",
-        "resetsAt": "ISO-8601 or null",
-        "probeAfter": "ISO-8601 or null",
-        "failures": 0,
-        "source": "thread <id>: <short quote of the notice>"
-      }
-    }
-  }
-  ```
+  Read and write it only through `scripts/ledger.py`, which does the date arithmetic, locks the file, and replaces it in one step so two runs cannot corrupt it:
+
+  | Command | When |
+  |---|---|
+  | `ledger.py status [instance ...]` | At the start, and before each batch of tasks. |
+  | `ledger.py limit <instance> [--resets-at <ISO>] [--window 5h\|weekly\|daily] [--source "<thread>: <quote>"]` | A child's usage ran out. |
+  | `ledger.py probe <instance>` | `status` says `ready_to_probe` and you are about to give it one small task. |
+  | `ledger.py ok <instance>` | That task finished with no quota notice. |
+  | `ledger.py broken <instance> --source "<what failed>"` | Authentication, network or binary failure, not quota. |
+  | `ledger.py forget <instance>` | The user says the account is fine, or it no longer exists. |
+
+  Add `--json` for machine-readable output. The file it keeps has, per instance: `status`, `window`, `limitedAt`, `resetsAt`, `probeAfter`, `failures`, and `source`.
 
 - **Run state:** `~/.local/state/t3-orchestrator/runs/<repo>-<YYYYMMDD-HHMM>.md`. It holds the scope, the plan, a task table (taskId, childThreadId, instance, model, effort, worktree, branch, status), the decisions, and the next step. Update it after every change. It is what lets another model take over.
 
@@ -37,16 +33,16 @@ You are not polling, so you check at these moments: when T3 wakes you about a ch
 2. **Trust a structured signal first.** T3 classifies a provider failure internally (`usage_limit`, `provider_error`, `transport_error`, `permission_error`, `validation_error`) and keeps the reset time (`usageLimitResetAt`). If the thread, its latest run, or the task result shows either one, use it.
 3. **Otherwise read the text.** Look, case-insensitively, for notices such as `usage limit`, `rate limit`, `limit reached`, `hit your limit`, `out of usage`, `quota`, `exceeded`, `429`, `insufficient credits`, `resets at`, `try again at`. In T3's UI this state is called **Limited**.
 4. Extract the window (5 h, weekly, or daily) and the reset time, if they appear.
-5. If the error is about authentication, the network, or the binary rather than quota, mark the instance `broken` and tell the user. That is not exhaustion.
+5. If the error is about authentication, the network, or the binary rather than quota, run `ledger.py broken <instance>` and tell the user. That is not exhaustion.
 
 Two more signals:
 
-- **Silent fallback:** `delegate_task` returns the `providerInstanceId`, `model`, and `executedModel` actually used. If they are not the ones you asked for, T3 rerouted the task, usually because the other instance had no quota. Record the real instance and mark the requested one `limited`, with `resetsAt` null.
+- **Silent fallback:** `delegate_task` returns the `providerInstanceId`, `model`, and `executedModel` actually used. If they are not the ones you asked for, T3 rerouted the task, usually because the other instance had no quota. Record the real instance and run `ledger.py limit` on the requested one, with no reset time.
 - **Shared account:** if a child on your own account runs out, you are next. Go to "If you are the one running out".
 
 ## Switch providers without losing work
 
-1. **Record** the instance in the ledger with `status: "limited"` and `resetsAt`, or `probeAfter` if there is no time. The wait grows 1 h, 2 h, 4 h, and 24 h for a weekly window.
+1. **Record** it: `ledger.py limit <instance>`, with `--resets-at` if the notice gave a time and `--window` if it named one. Without a reset time the script sets the wait itself: 1 h, then 2 h, 4 h and 24 h on repeated failures, starting at 24 h for a weekly window.
 2. **Stop the exhausted task.** If T3's "Resume after usage limits" setting is on, a limited thread continues by itself when the quota resets and would duplicate the work. Call `task_cancel` with the reason. It also stops any later run of that task. Exception: if no other instance can take the task, let it resume by itself and tell the user when.
 3. **Salvage the progress.** From `t3_thread_read`, take `thread.worktreePath` and `thread.branch`. Run `git -C <worktreePath> status`, `diff --stat`, and `log` to see what is done.
 4. **Choose the replacement** with the same role and the same [routing](model-routing.md), excluding limited instances. First another account of the same driver (it behaves the same), then another driver with `canRunCrossProviderChildTask`. API only with the user's permission.
@@ -72,14 +68,15 @@ If you see signs that your own quota is running low (a child on your own account
 2. **Switch your own thread.** Call `t3_thread_configure` without a `threadId` and with a `modelSelection` for an available instance. Your next turn runs there. Only part of your conversation carries over, so start that turn by reading the run file.
 3. **If the switch is rejected,** launch a successor orchestrator with `t3_thread_launch` on an available instance, with `workspaceStrategy: { type: "root" }` and this message: "Resume the run at `<run file path>` with the t3-orchestrator skill". Give the user its link and stop delegating from this thread.
 
-**If you were resumed** (by auto-resume, by a switch, or because the user changed the thread's model): before anything else, read the run file and the ledger, and call `task_status` once on every open task.
+**If you were resumed** (by auto-resume, by a switch, or because the user changed the thread's model): before anything else, read the run file, run `ledger.py status`, and call `task_status` once on every open task.
 
 ## Use a recovered instance again
 
 Do this when you plan the next batch of tasks, not on a timer:
 
-1. If a `limited` instance has a `resetsAt` or `probeAfter` in the past, move it to `probing`. Call `orchestrator_capabilities` once before using it, because its `constraints` may have changed.
-2. A `probing` instance gets only the next small, low-risk task, as a test:
-   - If it finishes with no quota notice, the instance becomes `available` and `failures` goes back to 0.
-   - If it runs out again, it goes back to `limited` and the wait doubles.
-3. Do not mark it `available` just because the time has passed: the probe is what confirms it.
+1. Run `ledger.py status`. An instance whose wait is over shows as `ready_to_probe`.
+2. Run `ledger.py probe <instance>`, and call `orchestrator_capabilities` once before using it, because its `constraints` may have changed.
+3. A `probing` instance gets only the next small, low-risk task, as a test:
+   - If it finishes with no quota notice, run `ledger.py ok <instance>`.
+   - If it runs out again, run `ledger.py limit <instance>`. The wait doubles.
+4. Do not run `ok` just because the time has passed: the probe is what confirms it.

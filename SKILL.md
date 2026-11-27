@@ -32,7 +32,10 @@ Do not invent tools, providers, models, or options. Everything comes from what t
    - **Account:** if the `displayName` names an account or organization (for example Personal or a company), prefer the one that matches the repository's owner. If it is unclear, use any and note which.
    - **Model family and tier:** use [references/model-routing.md](references/model-routing.md) to choose the model and effort for each task.
 5. **Recorded preferences.** Read the repository's rules (`AGENTS.md`, `CLAUDE.md`, `docs/`) and any shared knowledge base or memory the user has configured for agents. An explicit rule from the repo or the user, such as "in this repo, X is done by provider Y", beats the heuristics.
-6. **Usage state.** Read the provider ledger (see [references/usage-limits.md](references/usage-limits.md)). Mark instances whose `resetsAt` has passed as ready to probe, and do not assign work to instances that are still limited.
+6. **Usage state.** Run `python3 scripts/ledger.py status` from this skill's folder. It prints what each recorded instance can take right now: `available`, `limited` (and until when), `ready_to_probe`, `probing`, or `broken`. An instance it does not list is available. Do not assign work to a `limited` or `broken` one. The script does the date arithmetic and writes the ledger; do not edit the file by hand. Details in [references/usage-limits.md](references/usage-limits.md).
+7. **Model tiers.** Run `python3 scripts/profiles.py refresh`, then `python3 scripts/profiles.py list`. It reads the descriptions the providers keep on this machine and gives each model a tier (`top`, `mid`, `fast`). Look up in the provider's documentation only the models it marks `unclassified` or `stale`, and save what you find with `profiles.py set`.
+
+If `python3` is missing, keep the same two files by hand, in the formats the references describe, and tell the user.
 
 Summarize for the user in 3–4 lines which instances you will use, for what, and any limitation. Do not ask for confirmation unless something essential is missing.
 

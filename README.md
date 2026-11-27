@@ -33,7 +33,7 @@ Then, in a [T3 Code](https://github.com/pingdotgg/t3code) thread: **"orchestrate
 | **Routes by task** | Hard design and debugging get the strongest model at high effort. Clear features get a strong coder at medium. Research and tests get fast models at low. Reviews go to a *different* model family. |
 | **Speaks each provider's options** | Effort is `effort` on Claude, `reasoningEffort` on Codex, and `thought_level` on Gemini. It uses the id and values each model lists, and always sets them so a child doesn't inherit the lead's. |
 | **Waits without polling** | T3 wakes the lead when a child finishes, asks, or fails. No status loops burning quota in between. |
-| **Learns unfamiliar models** | When a name doesn't reveal the tier, it checks the provider's docs and saves a profile so the next run skips the lookup. |
+| **Learns unfamiliar models** | A script reads the descriptions your providers already keep on your machine and gives each model a tier. Only codenames nobody describes get looked up in the docs, once. |
 | **Survives usage limits** | Detects an exhausted account, stops the stuck task so auto-resume can't duplicate work, and moves **the same thread** to another account: same worktree, same branch, same conversation. |
 | **Comes back when quota does** | After the reset time, it probes the account with a small task before trusting it again. |
 | **Stays inside guardrails** | No merges, deploys, deletions, permission changes, or paid API use without you. Children inherit the same limits. |
@@ -99,7 +99,7 @@ flowchart LR
   class BR off;
 ```
 
-1. **Record** the account and its reset time in a machine-wide ledger (`~/.local/state/t3-orchestrator/providers.json`).
+1. **Record** the account and its reset time in a machine-wide ledger (`~/.local/state/t3-orchestrator/providers.json`), through a script that does the date arithmetic so the model doesn't have to.
 2. **Stop** the limited thread, so T3's auto-resume can't redo the work later.
 3. **Salvage** the progress from the child's worktree (`git status`, `diff`, `log`).
 4. **Continue** by moving the same thread to the next-best account (`t3_thread_configure`, then a handoff message that says what's done and what's left). If T3 rejects the move, it starts a new thread in the **same worktree**.
@@ -135,6 +135,7 @@ Copy this folder into your agent's skills directory: `~/.claude/skills/t3-orches
 
 - T3 Code with the orchestrator MCP tools: `orchestrator_capabilities`, `delegate_task`, `task_status`, `task_cancel`, `t3_thread_read`, `t3_thread_wait`, `t3_thread_send`, `t3_thread_configure`, `t3_thread_launch`. If they're missing, it falls back to the `t3 thread` CLI.
 - At least one provider instance in **Settings → Providers**. Failover shines with two or more accounts or providers.
+- Python 3.9 or newer for the two helper scripts. Standard library only.
 
 </details>
 
@@ -144,7 +145,7 @@ Copy this folder into your agent's skills directory: `~/.claude/skills/t3-orches
 - Written against T3 Code v0.1.12 (November 2026). Delegating across providers, cancelling a task, and moving a child thread to another account were run on that version. T3 moves fast, so the skill defers to the tool instructions T3 gives the agent, checks `t3 --version`, and adapts.
 - Detecting a real exhausted account was not exercised end to end: that needs an account that is actually out of quota. T3 tracks a "limited" state and reset time internally, but its tools may not pass them to the agent, so the skill falls back to reading the thread's activity. New provider wording may need a new pattern in `references/usage-limits.md`.
 - When a thread moves to another provider, T3 carries over only a budgeted part of the conversation. The skill writes handoff messages that stand on their own, and keeps the run file as the source of truth.
-- State lives in `~/.local/state/t3-orchestrator/` and never includes credentials.
+- State lives in `~/.local/state/t3-orchestrator/` and never includes credentials. To build model tiers, `profiles.py` reads T3's model manifest, the model list in each Codex home, and the home path of your Codex instances in T3's settings. It reads nothing else from those folders.
 
 </details>
 
@@ -154,9 +155,13 @@ Copy this folder into your agent's skills directory: `~/.claude/skills/t3-orches
 ```text
 t3-orchestrator/
 ├── SKILL.md                    the orchestration workflow
-└── references/
-    ├── model-routing.md        instance, model, and effort selection
-    └── usage-limits.md         detection, failover, and recovery
+├── scripts/
+│   ├── ledger.py               which accounts are out of usage, and until when
+│   └── profiles.py             which tier each model is, and how we know
+├── references/
+│   ├── model-routing.md        instance, model, and effort selection
+│   └── usage-limits.md         detection, failover, and recovery
+└── tests/                      unit tests for the two scripts
 ```
 
 </details>
