@@ -26,10 +26,14 @@ Models change often. This file gives a method for choosing, not a fixed list. Co
 
 ## How to tell a model's tier
 
-`orchestrator_capabilities` does not say what each model is good at. Work it out in this order, and record your source:
+`orchestrator_capabilities` does not say what each model is good at, and many ids are codenames. Work it out in this order, and record your source:
 
 1. **What is already recorded:** look in `~/.local/state/t3-orchestrator/model-profiles.json` (or the user's knowledge base, if they keep model notes there) for an entry for that model id. If it was verified less than 30 days ago, use it.
-2. **The local manifest** (`~/.t3/userdata/model-manifest.json`): `defaults.chat` is the provider's recommended default. `currentModels` are the current ones. `profiles[*].capabilities.optionDescriptors` lists the effort values each model accepts.
+2. **The local manifest** (`~/.t3/userdata/model-manifest.json`, under `manifest`):
+   - `currentModels.<driver>` lists the current model slugs for that driver.
+   - `providers.<driver>.defaults.chat` is the provider's recommended default. Not every driver has one.
+   - `providers.<driver>.models[]` gives each model's `slug`, `name`, `status`, and sometimes `aliases`, which often reveal the family.
+   - `providers.<driver>.profiles.<profile>.capabilities.optionDescriptors` describes each option value. Read the descriptions: they say which values start a multi-agent workflow.
 3. **Name signals**, only as a hint:
    - `opus`, `pro`, or `max` usually mean the top tier.
    - `sonnet` usually means the middle tier.
@@ -42,12 +46,18 @@ If the tier is still unclear and the task is critical, use the provider's defaul
 
 ## Effort rules
 
+- **The option id depends on the provider.** Claude calls it `effort`, Codex `reasoningEffort`, Gemini `thought_level`. Use the `id` that the model's `options` lists, and one of its `values`. If the model lists no effort option, leave it out.
+- **Map the level in the table to the nearest value the model accepts.** If the table says xhigh and the model stops at high, use high.
+- **Always pass it.** A child inherits your own options for whatever you leave out.
 - More effort means better quality on hard problems, but also more latency and more quota spent. Do not raise it by default.
-- Do not use modes that start their own multi-agent workflow (they collide with this orchestration), or `max`-style efforts, except for a task that is stuck after a normal attempt, or when the user asks.
-- Do not turn on fast modes unless the user asks.
-- Use only the values that `options` lists for that model. If the model has no `effort` option, leave it out.
+- **Leave these alone** unless the user asks, or a task is stuck after a normal attempt:
+  - values that start their own multi-agent workflow, such as `ultracode` (they collide with this orchestration);
+  - the top efforts, such as `max`, `ultra`, and `ultrathink`;
+  - speed or priority tiers that cost more, such as `fastMode: true` or `serviceTier: "priority"`.
+- Options that are not about effort keep their `default`.
 
 ## Cross-provider
 
 - Delegating to a `driverKind` different from yours requires `canRunCrossProviderChildTask = true` on that instance.
 - For `review`, prefer a different driver from the one that wrote the code. If there is only one, use another model of that family with higher effort.
+- Some providers support only some permission modes (`runtimeModes`). A child can never run with a broader mode than yours.
